@@ -37,6 +37,7 @@ def detect_brute_force(events, threshold=5):
         if last_count[e["email"]] < threshold <= count:
             alerts.append({
                 "rule": "brute_force",
+                "severity": "medium",
                 "mitre": "T1110.001",
                 "email": e["email"],
                 "ip": e["ip"],
@@ -75,15 +76,46 @@ def detect_credential_stuffing(events, threshold=5):
 
     return alerts
 
+def detect_account_takeover(events, min_failures=5):
+    alerts = []
+    windows = defaultdict(deque)
+
+    for e in events:
+        if e["event"] not in ("login_failed", "login_success"):
+            continue
+
+        window = windows[e["email"]]
+        while window and window[0] < e["ts"] - WINDOW:
+            window.popleft()
+
+        if e["event"] == "login_failed":
+            window.append(e["ts"])
+        elif len(window) >= min_failures:
+            alerts.append({
+                "rule": "account_takeover",
+                "severity": "high",
+                "mitre": "T1078",
+                "email": e["email"],
+                "ip": e["ip"],
+                "failures_before_success": len(window),
+                "ts": e["ts"].isoformat(),
+            })
+            window.clear()
+
+    return alerts
+
 def main():
     events = load_events(LOG_PATH)
-    alerts = detect_brute_force(events) + detect_credential_stuffing(events)
+    alerts = (
+        detect_brute_force(events)
+        + detect_credential_stuffing(events)
+        + detect_account_takeover(events)
+    )
+    alerts.sort(key=lambda a: a["ts"])
 
     print(f"Scanned {len(events)} events, {len(alerts)} alert(s)\n")
     for alert in alerts:
         print(json.dumps(alert))
-
-
 if __name__ == "__main__":
     main()
 
