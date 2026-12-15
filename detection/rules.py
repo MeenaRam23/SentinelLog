@@ -147,6 +147,38 @@ def detect_bola_probing(events, threshold=5):
 
     return alerts
 
+FORGERY_REASONS = {"bad_signature", "bad_algorithm"}
+
+
+# Rule 5: repeated forged-token attempts from ONE IP
+def detect_token_forgery(events, threshold=3):
+    alerts = []
+    windows = defaultdict(deque)
+    last_count = defaultdict(int)
+
+    for e in events:
+        if e["event"] != "auth_rejected" or e["reason"] not in FORGERY_REASONS:
+            continue
+
+        window = windows[e["ip"]]
+        window.append((e["ts"], e["reason"]))
+        while window[0][0] < e["ts"] - WINDOW:
+            window.popleft()
+
+        count = len(window)
+        if last_count[e["ip"]] < threshold <= count:
+            alerts.append({
+                "rule": "token_forgery",
+                "severity": "high",
+                "mitre": "T1606",
+                "ip": e["ip"],
+                "forgery_attempts_in_window": count,
+                "reasons": sorted({reason for _, reason in window}),
+                "ts": e["ts"].isoformat(),
+            })
+        last_count[e["ip"]] = count
+
+    return alerts
 
 def main():
     events = load_events(LOG_PATH)
@@ -155,13 +187,13 @@ def main():
         + detect_credential_stuffing(events)
         + detect_account_takeover(events)
         + detect_bola_probing(events)
+        + detect_token_forgery(events)
     )
     alerts.sort(key=lambda a: a["ts"])
 
     print(f"Scanned {len(events)} events, {len(alerts)} alert(s)\n")
     for alert in alerts:
         print(json.dumps(alert))
-
 
 if __name__ == "__main__":
     main()
